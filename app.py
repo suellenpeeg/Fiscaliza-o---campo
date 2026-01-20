@@ -1,136 +1,195 @@
 import streamlit as st
 import pandas as pd
+import gspread
+from oauth2client.service_account import ServiceAccountCredentials
+import hashlib
 from datetime import datetime
-import pytz
 
 # ============================================================
 # CONFIGURAÇÕES
 # ============================================================
-st.set_page_config(page_title="Fiscalização URB", layout="wide")
+st.set_page_config(page_title="Fiscalização de Campo", layout="wide")
 
-FUSO_BR = pytz.timezone("America/Recife")
-
+SHEET_ID = "1lb5GjBpqbbgm_gTHlITdF1MyrNPQWCedRHhZoafnUEM"
 SHEET_DENUNCIAS = "denuncias_registro"
 
 # ============================================================
-# FUNÇÕES DE DADOS (ADAPTE À SUA IMPLEMENTAÇÃO)
+# AUTENTICAÇÃO
 # ============================================================
-def load_data(sheet_name):
-    # sua função real aqui
-    return pd.read_csv("denuncias.csv")  # EXEMPLO
+def hash_password(password):
+    return hashlib.sha256(password.encode()).hexdigest()
 
-def update_full_sheet(sheet_name, df):
-    # sua função real aqui
-    df.to_csv("denuncias.csv", index=False)
+USERS = {
+    "Fiscal 1": {
+        "password": hash_password("urb123"),
+        "role": "fiscal"
+    }
+}
 
-# ============================================================
-# LOGIN SIMPLIFICADO (EXEMPLO)
-# ============================================================
-if "user_info" not in st.session_state:
-    st.session_state.user_info = None
+def login():
+    st.title("🔐 Acesso Fiscal de Campo")
 
-if not st.session_state.user_info:
-    st.title("🔐 Acesso ao Sistema")
-
-    nome = st.text_input("Nome")
-    perfil = st.selectbox("Perfil", ["fiscal", "admin"])
+    user = st.text_input("Usuário")
+    pwd = st.text_input("Senha", type="password")
 
     if st.button("Entrar"):
-        st.session_state.user_info = {
-            "name": nome,
-            "role": perfil
-        }
-        st.rerun()
+        if user in USERS and hash_password(pwd) == USERS[user]["password"]:
+            st.session_state.user = user
+            st.session_state.role = USERS[user]["role"]
+            st.rerun()
+        else:
+            st.error("Usuário ou senha inválidos")
 
-user_info = st.session_state.user_info
+if "user" not in st.session_state:
+    login()
+    st.stop()
 
 # ============================================================
-# CARREGAR DADOS
+# GOOGLE SHEETS
 # ============================================================
+def get_client():
+    scope = [
+        "https://spreadsheets.google.com/feeds",
+        "https://www.googleapis.com/auth/drive"
+    ]
+    creds = ServiceAccountCredentials.from_json_keyfile_name(
+        "service_account.json", scope
+    )
+    return gspread.authorize(creds)
+
+def load_data(sheet_name):
+    client = get_client()
+    sheet = client.open_by_key(SHEET_ID).worksheet(sheet_name)
+    data = sheet.get_all_records()
+    return pd.DataFrame(data)
+
+def update_full_sheet(sheet_name, df):
+    client = get_client()
+    sheet = client.open_by_key(SHEET_ID).worksheet(sheet_name)
+    sheet.clear()
+    sheet.update([df.columns.tolist()] + df.values.tolist())
+
+# ============================================================
+# INTERFACE
+# ============================================================
+st.title("🛠️ Fiscalização de Campo")
+
 df = load_data(SHEET_DENUNCIAS)
 
 if df.empty:
-    st.warning("Nenhuma denúncia encontrada.")
+    st.info("Nenhuma denúncia encontrada.")
     st.stop()
 
 # ============================================================
-# PERFIL FISCAL
+# FILTROS
 # ============================================================
-if user_info["role"] == "fiscal":
+with st.expander("🔍 Filtros", expanded=False):
+    c1, c2, c3 = st.columns(3)
+    f_busca = c1.text_input("Busca geral")
+    f_status = c2.selectbox(
+        "Status",
+        ["Todos", "Pendente", "Monitoramento", "Concluída"]
+    )
+    f_bairro = c3.text_input("Bairro")
 
-    st.title("👷 Fiscal de Campo")
-    st.caption("Acesso restrito para preenchimento de fiscalização")
+df_filt = df.copy()
 
-    # LISTAGEM SIMPLES
-    for _, row in df.sort_values(by="id", ascending=False).iterrows():
-        with st.container(border=True):
-            st.markdown(f"### OS {row['external_id']}")
-            st.write(row["descricao"])
-            st.caption(f"{row['rua']} - {row['bairro']}")
+if f_bairro:
+    df_filt = df_filt[
+        df_filt["bairro"].astype(str).str.contains(f_bairro, case=False, na=False)
+    ]
 
-            if st.button("📝 Preencher Fiscalização", key=f"fis_{row['id']}"):
-                st.session_state.fiscal_id = row["id"]
-                st.rerun()
+if f_status != "Todos":
+    df_filt = df_filt[df_filt["status"] == f_status]
 
-    # ========================================================
-    # FORMULÁRIO DE FISCALIZAÇÃO
-    # ========================================================
-    if "fiscal_id" in st.session_state:
-        st.markdown("---")
-        st.subheader("📝 Informações da Fiscalização")
-
-        idx = df.index[df["id"] == st.session_state.fiscal_id][0]
-        row = df.loc[idx]
-
-        with st.form("form_fiscalizacao"):
-            data_vistoria = st.date_input("Data da Vistoria")
-            hora_vistoria = st.time_input("Hora da Vistoria")
-
-            resultado = st.selectbox(
-                "Resultado da Fiscalização",
-                ["Irregular", "Regular", "Notificado"]
-            )
-
-            informacoes = st.text_area(
-                "Informações da Fiscalização",
-                value=str(row.get("informacoes_fiscalizacao", "")),
-                height=180
-            )
-
-            if st.form_submit_button("💾 Salvar"):
-                df.at[idx, "data_vistoria"] = data_vistoria.strftime("%d/%m/%Y")
-                df.at[idx, "hora_vistoria"] = hora_vistoria.strftime("%H:%M")
-                df.at[idx, "resultado_fiscalizacao"] = resultado
-                df.at[idx, "informacoes_fiscalizacao"] = informacoes
-                df.at[idx, "fiscal_responsavel"] = user_info["name"]
-                df.at[idx, "data_registro_fiscal"] = datetime.now(FUSO_BR).strftime("%d/%m/%Y %H:%M")
-
-                update_full_sheet(SHEET_DENUNCIAS, df)
-
-                del st.session_state.fiscal_id
-                st.success("Fiscalização registrada com sucesso!")
-                st.rerun()
-
-    st.stop()
+if f_busca:
+    termo = f_busca.strip()
+    if termo:
+        mask = None
+        for col in [
+            "descricao", "bairro", "rua",
+            "external_id", "origem"
+        ]:
+            if col in df_filt.columns:
+                m = df_filt[col].astype(str).str.contains(
+                    termo, case=False, na=False
+                )
+                mask = m if mask is None else mask | m
+        if mask is not None:
+            df_filt = df_filt[mask]
 
 # ============================================================
-# PERFIL ADMIN / SISTEMA PRINCIPAL
+# LISTAGEM (CARDS)
 # ============================================================
-st.title("🗂️ Sistema Administrativo")
+st.write(f"Exibindo **{len(df_filt)}** resultados")
 
-st.write(f"Total de registros: {len(df)}")
-
-for _, row in df.sort_values(by="id", ascending=False).iterrows():
+for _, row in df_filt.sort_values(by="id", ascending=False).iterrows():
     with st.container(border=True):
-        col1, col2 = st.columns([3, 2])
+        col1, col2, col3, col4 = st.columns([1, 3, 1.5, 1])
 
-        col1.markdown(f"### OS {row['external_id']}")
-        col1.write(row["descricao"])
-        col1.caption(f"{row['rua']} - {row['bairro']}")
-
-        col2.markdown("**Fiscalização:**")
-        col2.write(row.get("informacoes_fiscalizacao", "— não preenchido —"))
-        col2.caption(
-            f"Fiscal: {row.get('fiscal_responsavel','')} | "
-            f"{row.get('data_vistoria','')} {row.get('hora_vistoria','')}"
+        col1.markdown(
+            f"**{row['external_id']}**\n\n{row['created_at'][:10]}"
         )
+
+        col2.markdown(
+            f"📍 **{row['bairro']}** - {row['rua']}, {row['numero']}\n\n"
+            f"📝 _{row['descricao'][:120]}..._"
+        )
+
+        cor = (
+            "orange" if row["status"] == "Pendente"
+            else "blue" if "Monitoramento" in row["status"]
+            else "green" if row["status"] == "Concluída"
+            else "gray"
+        )
+
+        col3.markdown(f":{cor}[**{row['status']}**]")
+        col3.caption(f"Fiscal: {row.get('fiscal_responsavel', '-')}")
+
+        if col4.button("📝 Fiscalizar", key=f"fis_{row['id']}"):
+            st.session_state.fiscalizar_id = row["id"]
+            st.rerun()
+
+# ============================================================
+# FORMULÁRIO DE FISCALIZAÇÃO
+# ============================================================
+if "fiscalizar_id" in st.session_state:
+    st.divider()
+    st.subheader("🧾 Informações da Fiscalização")
+
+    row = df[df["id"] == st.session_state.fiscalizar_id].iloc[0]
+
+    with st.form("form_fiscalizacao"):
+        info = st.text_area(
+            "Informações da Fiscalização",
+            value=row.get("informacoes_fiscalizacao", ""),
+            height=220
+        )
+
+        status = st.selectbox(
+            "Status",
+            ["Pendente", "Monitoramento", "Concluída"],
+            index=["Pendente", "Monitoramento", "Concluída"].index(row["status"])
+        )
+
+        salvar = st.form_submit_button("💾 Salvar")
+
+    if salvar:
+        df.loc[df["id"] == row["id"], "informacoes_fiscalizacao"] = info
+        df.loc[df["id"] == row["id"], "status"] = status
+        df.loc[df["id"] == row["id"], "fiscal_responsavel"] = st.session_state.user
+        df.loc[df["id"] == row["id"], "data_fiscalizacao"] = datetime.now().strftime("%d/%m/%Y")
+
+        update_full_sheet(SHEET_DENUNCIAS, df)
+        st.success("Fiscalização registrada com sucesso!")
+        del st.session_state.fiscalizar_id
+        st.rerun()
+
+# ============================================================
+# LOGOUT
+# ============================================================
+st.sidebar.divider()
+if st.sidebar.button("🚪 Sair"):
+    st.session_state.clear()
+    st.rerun()
+
