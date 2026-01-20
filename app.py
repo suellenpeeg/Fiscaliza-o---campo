@@ -158,7 +158,7 @@ for _, row in df_filt.sort_values(by="id", ascending=False).iterrows():
         # BOTÃO DE FISCALIZAÇÃO
         if st.button("📝 Preencher Fiscalização", key=f"fisc_{row['id']}"):
             st.session_state.edit_os = row["id"]
-            st.rerun()
+        
 
 # ============================================================
 # EDIÇÃO DE FISCALIZAÇÃO (ÚNICO CAMPO)
