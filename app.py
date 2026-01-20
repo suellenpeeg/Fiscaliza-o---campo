@@ -166,7 +166,14 @@ for _, row in df_filt.sort_values(by="id", ascending=False).iterrows():
 
 if "edit_os" in st.session_state:
     os_id = st.session_state.edit_os
-    idx = df.index[df["id"] == os_id].tolist()[0]
+
+    idx_list = df.index[df["id"] == os_id].tolist()
+    if not idx_list:
+        st.error("OS não encontrada.")
+        del st.session_state.edit_os
+        st.stop()
+
+    idx = idx_list[0]
     row = df.loc[idx]
 
     st.markdown("---")
@@ -181,7 +188,7 @@ if "edit_os" in st.session_state:
 
     c1, c2 = st.columns(2)
 
-    if c1.button("💾 Salvar"):
+    if c1.button("💾 Salvar Fiscalização"):
         agora = datetime.now(FUSO_BR).strftime("%d/%m/%Y %H:%M")
         texto_final = f"[{agora} - {st.session_state.usuario}]\n{info}"
 
@@ -196,4 +203,3 @@ if "edit_os" in st.session_state:
     if c2.button("Cancelar"):
         del st.session_state.edit_os
         st.rerun()
-
