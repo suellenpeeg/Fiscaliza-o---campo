@@ -198,7 +198,6 @@ if "edit_os" in st.session_state:
         st.success("Informações salvas com sucesso!")
         del st.session_state.edit_os
         time.sleep(1)
-        st.rerun()
 
     if c2.button("Cancelar"):
         del st.session_state.edit_os
